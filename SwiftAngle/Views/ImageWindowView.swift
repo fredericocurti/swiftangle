@@ -36,6 +36,17 @@ struct ImageWindowView: View {
                                                     containerSize: newSize
                                                 )
                                             }
+                                            .task(id: nsImage) {
+                                                // Ensure imageSize is recalculated when a new image loads
+                                                // Task runs after initial layout, so geometry should be valid
+                                                try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+                                                if imageGeometry.size != .zero {
+                                                    imageSize = calculateImageSize(
+                                                        imageSize: nsImage.size,
+                                                        containerSize: imageGeometry.size
+                                                    )
+                                                }
+                                            }
                                     }
                                 )
 
