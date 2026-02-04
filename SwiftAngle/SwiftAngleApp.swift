@@ -105,6 +105,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About SwiftAngle", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+
+        let hideItem = NSMenuItem(title: "Hide SwiftAngle", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(hideItem)
+        let hideOthersItem = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit SwiftAngle", action: #selector(quitApp), keyEquivalent: "")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
@@ -200,4 +209,24 @@ extension AppDelegate: NSMenuDelegate {
 class KeyableWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+}
+
+// MARK: - sendEvent swizzle
+
+extension NSApplication {
+    /// After swizzling, this IS the original sendEvent (names are swapped).
+    /// We intercept Cmd+Q key-down events and close the window instead.
+    @objc func sa_sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+           event.keyCode == 12, // Q key
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+            // Close the main window instead of letting the menu system call terminate
+            if let delegate = self.delegate as? AppDelegate {
+                delegate.mainWindow?.close()
+            }
+            return // swallow the event — don't pass to menu system
+        }
+        // Call the original sendEvent (after swizzle, sa_sendEvent points to the original)
+        self.sa_sendEvent(event)
+    }
 }
