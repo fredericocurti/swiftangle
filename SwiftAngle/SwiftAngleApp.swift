@@ -31,8 +31,8 @@ struct SwiftAngleApp: App {
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Start with dock icon visible
-        NSApp.setActivationPolicy(.regular)
+        // Start as accessory (menu bar only), dock icon shown when window opens
+        NSApp.setActivationPolicy(.accessory)
 
         // Open the main window via URL scheme
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

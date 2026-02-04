@@ -41,8 +41,12 @@ class ImageViewModel: ObservableObject {
     func loadImageFromClipboard() -> Bool {
         let pasteboard = NSPasteboard.general
 
-        // Try to get image directly
-        if let image = NSImage(pasteboard: pasteboard) {
+        // Try file URL first (e.g. copying a file in Finder)
+        // This must come before NSImage(pasteboard:) which would load the file icon instead
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
+           let url = urls.first,
+           url.isFileURL,
+           let image = NSImage(contentsOf: url) {
             self.image = image
             self.measurement.clear()
             self.resetZoom()
@@ -51,10 +55,8 @@ class ImageViewModel: ObservableObject {
             return true
         }
 
-        // Try to get image from file URL
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL],
-           let url = urls.first,
-           let image = NSImage(contentsOf: url) {
+        // Fall back to direct image data (e.g. copying image content from a browser or editor)
+        if let image = NSImage(pasteboard: pasteboard) {
             self.image = image
             self.measurement.clear()
             self.resetZoom()
