@@ -1,71 +1,203 @@
 import SwiftUI
 import AppKit
+import ObjectiveC
+import UniformTypeIdentifiers
 
 @main
-struct SwiftAngleApp: App {
-    @StateObject private var viewModel = ImageViewModel()
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    static private(set) var shared: AppDelegate!
 
-    var body: some Scene {
-        MenuBarExtra("SwiftAngle", systemImage: "angle") {
-            MenuBarView(viewModel: viewModel)
-        }
+    let viewModel = ImageViewModel()
+    private var statusItem: NSStatusItem?
+    private(set) var mainWindow: NSWindow?
 
-        Window("SwiftAngle - Angle Measurement", id: "image-window") {
-            ImageWindowView(viewModel: viewModel)
-                .onAppear {
-                    // Show dock icon when window opens
-                    NSApp.setActivationPolicy(.regular)
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                .onDisappear {
-                    // Hide dock icon when window closes
-                    NSApp.setActivationPolicy(.accessory)
-                }
-                .background(WindowAccessor())
-        }
-        .defaultSize(width: 800, height: 600)
-        .handlesExternalEvents(matching: ["open"])
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        AppDelegate.shared = delegate
+        app.delegate = delegate
+
+        // Swizzle sendEvent to intercept Cmd+Q before the menu system processes it
+        Self.swizzleSendEvent()
+
+        app.run()
     }
-}
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Swizzle NSApplication.sendEvent so Cmd+Q closes the window instead of terminating.
+    /// sendEvent is called BEFORE performKeyEquivalent, so this is the only reliable
+    /// interception point that runs before menu key equivalents.
+    private static func swizzleSendEvent() {
+        let appClass: AnyClass = NSApplication.self
+        let originalSel = #selector(NSApplication.sendEvent(_:))
+        let swizzledSel = #selector(NSApplication.sa_sendEvent(_:))
+
+        guard let originalMethod = class_getInstanceMethod(appClass, originalSel),
+              let swizzledMethod = class_getInstanceMethod(appClass, swizzledSel) else {
+            return
+        }
+        method_exchangeImplementations(originalMethod, swizzledMethod)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Start as accessory (menu bar only), dock icon shown when window opens
         NSApp.setActivationPolicy(.accessory)
+        setupMainMenu()
+        setupStatusItem()
 
-        // Open the main window via URL scheme
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            if let url = URL(string: "swiftangle://open") {
-                NSWorkspace.shared.open(url)
-            }
+        // Open window on launch
+        showMainWindow()
+    }
+
+    // Clicking dock icon reopens the window
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { showMainWindow() }
+        return true
+    }
+
+    // MARK: - Window
+
+    func showMainWindow() {
+        if let window = mainWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            createMainWindow()
         }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func createMainWindow() {
+        let window = KeyableWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+            styleMask: [.fullSizeContentView, .resizable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+
+        window.contentView = NSHostingView(rootView: ImageWindowView(viewModel: viewModel))
+        window.isMovableByWindowBackground = false
+        window.backgroundColor = .clear
+        window.contentView?.wantsLayer = true
+        window.contentView?.layer?.cornerRadius = 10
+        window.contentView?.layer?.masksToBounds = true
+        window.delegate = self
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+
+        mainWindow = window
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        mainWindow = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    // MARK: - Main Menu
+
+    /// Replace the default app menu so there is no Cmd+Q bound to terminate.
+    /// Our event monitor handles Cmd+Q instead (closes window, keeps app alive).
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About SwiftAngle", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit SwiftAngle", action: #selector(quitApp), keyEquivalent: "")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
+
+    // MARK: - Status Item
+
+    private func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem?.button?.image = NSImage(
+            systemSymbolName: "angle",
+            accessibilityDescription: "SwiftAngle"
+        )
+
+        let menu = NSMenu()
+        menu.delegate = self
+
+        menu.addItem(menuItem("Paste from Clipboard", action: #selector(pasteFromClipboard)))
+        menu.addItem(menuItem("Open Image...", action: #selector(openImageFile)))
+        menu.addItem(.separator())
+
+        let showItem = menuItem("Show Window", action: #selector(showMainWindowAction))
+        showItem.tag = 100
+        menu.addItem(showItem)
+
+        let clearItem = menuItem("Clear Image", action: #selector(clearImage))
+        clearItem.tag = 101
+        menu.addItem(clearItem)
+
+        menu.addItem(.separator())
+
+        let infoItem = NSMenuItem(title: "Drop image here or paste", action: nil, keyEquivalent: "")
+        infoItem.isEnabled = false
+        menu.addItem(infoItem)
+
+        menu.addItem(.separator())
+        menu.addItem(menuItem("Quit SwiftAngle", action: #selector(quitApp)))
+
+        statusItem?.menu = menu
+    }
+
+    private func menuItem(_ title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    // MARK: - Actions
+
+    @objc private func pasteFromClipboard() {
+        if viewModel.loadImageFromClipboard() {
+            showMainWindow()
+        }
+    }
+
+    @objc private func openImageFile() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.image, .png, .jpeg, .tiff, .bmp, .gif]
+
+        if panel.runModal() == .OK, let url = panel.url {
+            viewModel.loadImage(from: url)
+            showMainWindow()
+        }
+    }
+
+    @objc private func showMainWindowAction() {
+        showMainWindow()
+    }
+
+    @objc private func clearImage() {
+        viewModel.clearAll()
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
     }
 }
 
-// Helper to access and configure the NSWindow
-struct WindowAccessor: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                // Remove title bar completely
-                window.styleMask.remove(.titled)
-                window.styleMask.insert(.fullSizeContentView)
-                window.styleMask.insert(.resizable)
-
-                // Don't make entire window movable - we'll handle it in sidebar
-                window.isMovableByWindowBackground = false
-                window.backgroundColor = .clear
-
-                // Add rounded corners
-                window.contentView?.wantsLayer = true
-                window.contentView?.layer?.cornerRadius = 10
-                window.contentView?.layer?.masksToBounds = true
-            }
-        }
-        return view
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let hasImage = viewModel.image != nil
+        menu.item(withTag: 100)?.isHidden = !hasImage
+        menu.item(withTag: 101)?.isHidden = !hasImage
     }
+}
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+// MARK: - Keyable Window
+
+class KeyableWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }

@@ -4,7 +4,6 @@ import AppKit
 class ImageViewModel: ObservableObject {
     @Published var image: NSImage?
     @Published var measurement = LineMeasurement()
-    @Published var shouldOpenWindow = false
     @Published var showClipboardAlert = false
     @Published var overlayOpacity: Double = 1.0
     @Published var lineWidth: CGFloat = 3.0
@@ -47,21 +46,13 @@ class ImageViewModel: ObservableObject {
            let url = urls.first,
            url.isFileURL,
            let image = NSImage(contentsOf: url) {
-            self.image = image
-            self.measurement.clear()
-            self.resetZoom()
-            self.shouldOpenWindow = true
-            NSApp.activate(ignoringOtherApps: true)
+            applyImage(image)
             return true
         }
 
         // Fall back to direct image data (e.g. copying image content from a browser or editor)
         if let image = NSImage(pasteboard: pasteboard) {
-            self.image = image
-            self.measurement.clear()
-            self.resetZoom()
-            self.shouldOpenWindow = true
-            NSApp.activate(ignoringOtherApps: true)
+            applyImage(image)
             return true
         }
 
@@ -70,19 +61,17 @@ class ImageViewModel: ObservableObject {
 
     func loadImage(from url: URL) {
         guard let image = NSImage(contentsOf: url) else { return }
-        self.image = image
-        self.measurement.clear()
-        self.resetZoom()
-        self.shouldOpenWindow = true
-        NSApp.activate(ignoringOtherApps: true)
+        applyImage(image)
     }
 
     func loadImage(_ nsImage: NSImage) {
+        applyImage(nsImage)
+    }
+
+    private func applyImage(_ nsImage: NSImage) {
         self.image = nsImage
         self.measurement.clear()
         self.resetZoom()
-        self.shouldOpenWindow = true
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     // Line drawing

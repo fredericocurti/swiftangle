@@ -4,7 +4,6 @@ import UniformTypeIdentifiers
 
 struct ImageWindowView: View {
     @ObservedObject var viewModel: ImageViewModel
-    @State private var imageSize: CGSize = .zero
     @State private var baseZoomScale: CGFloat = 1.0
     @State private var mouseLocation: CGPoint = .zero
     @State private var containerSize: CGSize = .zero
@@ -16,39 +15,16 @@ struct ImageWindowView: View {
             ZStack {
                 if let nsImage = viewModel.image {
                     GeometryReader { geometry in
+                        let imageSize = calculateImageSize(
+                            imageSize: nsImage.size,
+                            containerSize: geometry.size
+                        )
+
                         ZStack {
                             // Image
                             Image(nsImage: nsImage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .background(
-                                    GeometryReader { imageGeometry in
-                                        Color.clear
-                                            .onAppear {
-                                                imageSize = calculateImageSize(
-                                                    imageSize: nsImage.size,
-                                                    containerSize: imageGeometry.size
-                                                )
-                                            }
-                                            .onChange(of: imageGeometry.size) { newSize in
-                                                imageSize = calculateImageSize(
-                                                    imageSize: nsImage.size,
-                                                    containerSize: newSize
-                                                )
-                                            }
-                                            .task(id: nsImage) {
-                                                // Ensure imageSize is recalculated when a new image loads
-                                                // Task runs after initial layout, so geometry should be valid
-                                                try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
-                                                if imageGeometry.size != .zero {
-                                                    imageSize = calculateImageSize(
-                                                        imageSize: nsImage.size,
-                                                        containerSize: imageGeometry.size
-                                                    )
-                                                }
-                                            }
-                                    }
-                                )
 
                             // Overlay for drawing points and lines
                             AngleOverlayView(
@@ -205,23 +181,28 @@ struct ImageWindowView: View {
 
     private func handleDrop(providers: [NSItemProvider]) -> Bool {
         for provider in providers {
-            if provider.canLoadObject(ofClass: NSImage.self) {
-                provider.loadObject(ofClass: NSImage.self) { image, _ in
-                    if let nsImage = image as? NSImage {
-                        DispatchQueue.main.async {
-                            viewModel.loadImage(nsImage)
-                        }
-                    }
-                }
-                return true
-            }
-
+            // Try file URL first to load the actual image file
+            // (loading as NSImage directly can yield a file icon instead of image contents)
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
                     if let data = data as? Data,
                        let url = URL(dataRepresentation: data, relativeTo: nil) {
                         DispatchQueue.main.async {
                             viewModel.loadImage(from: url)
+                            Self.activateWindow()
+                        }
+                    }
+                }
+                return true
+            }
+
+            // Fall back to direct image data (e.g. dragging image content from a browser)
+            if provider.canLoadObject(ofClass: NSImage.self) {
+                provider.loadObject(ofClass: NSImage.self) { image, _ in
+                    if let nsImage = image as? NSImage {
+                        DispatchQueue.main.async {
+                            viewModel.loadImage(nsImage)
+                            Self.activateWindow()
                         }
                     }
                 }
@@ -230,6 +211,13 @@ struct ImageWindowView: View {
         }
         return false
     }
+
+    /// Bring the app and its main window to front after a drop.
+    static func activateWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        AppDelegate.shared?.mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
 }
 
 // MARK: - Glassy Sidebar
@@ -542,25 +530,46 @@ struct DropZoneView: View {
     @ObservedObject var viewModel: ImageViewModel
 
     var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 48))
-                .foregroundColor(.secondary)
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 16) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 48))
+                    .foregroundColor(.secondary)
 
-            Text("Drop an image here")
-                .font(.title2)
-                .foregroundColor(.secondary)
+                Text("Drop an image here")
+                    .font(.title2)
+                    .foregroundColor(.secondary)
 
-            Text("or paste with ⌘V")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
+                Text("or paste with ⌘V")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
 
-            Button("Open Image...") {
-                openFilePicker()
+                Button("Open Image...") {
+                    openFilePicker()
+                }
+                .padding(.top, 8)
             }
-            .padding(.top, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Traffic light buttons
+            WindowDragArea {
+                HStack(spacing: 8) {
+                    WindowControlButton(color: .red, action: {
+                        NSApp.keyWindow?.close()
+                    })
+                    WindowControlButton(color: .yellow, action: {
+                        NSApp.keyWindow?.miniaturize(nil)
+                    })
+                    WindowControlButton(color: .green, action: {
+                        NSApp.keyWindow?.zoom(nil)
+                    })
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
         .background(
             Button("") {
